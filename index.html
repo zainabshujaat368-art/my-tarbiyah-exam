@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>تربیت امتحان، جماعت سوم</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Andika:wght@400;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="register" class="screen register">
+  <div class="takhti">
+    <p class="school" data-school hidden></p>
+    <h1>تربیت کا امتحان</h1>
+    <p class="sub">جماعت سوم، سیرتِ نبوی ﷺ</p>
+    <form id="registerForm" novalidate>
+      <div class="field wide">
+        <label for="name">طالب علم کا پورا نام <span class="en">Full name</span></label>
+        <input id="name" name="name" autocomplete="off" maxlength="60" dir="auto" aria-describedby="nameErr">
+        <p class="err" id="nameErr"></p>
+      </div>
+      <div class="field">
+        <label for="roll">رول نمبر <span class="en">Roll number</span></label>
+        <input id="roll" name="roll" autocomplete="off" maxlength="20" dir="ltr" aria-describedby="rollErr">
+        <p class="err" id="rollErr"></p>
+      </div>
+      <div class="field">
+        <label for="className">جماعت <span class="en">Class</span></label>
+        <select id="className" name="className" aria-describedby="classErr">
+          <option value="">چنیں</option>
+          <option value="Grade 3">جماعت سوم</option>
+        </select>
+        <p class="err" id="classErr"></p>
+      </div>
+      <div class="field">
+        <label for="section">سیکشن <span class="en">Section</span></label>
+        <!-- Keep this list the same as SECTIONS in Code.gs -->
+        <select id="section" name="section" aria-describedby="sectionErr">
+          <option value="">چنیں</option>
+          <option>A</option><option>B</option><option>C</option><option>D</option>
+        </select>
+        <p class="err" id="sectionErr"></p>
+      </div>
+      <p id="registerMsg" class="message" role="alert" hidden></p>
+      <button id="startBtn" class="btn primary big" type="submit">امتحان شروع کریں <span class="en">Start Examination</span></button>
+    </form>
+    <p class="note">یہ امتحان صرف ایک بار دیا جا سکتا ہے۔</p>
+  </div>
+</main>
+
+<div id="exam" class="screen" hidden>
+  <header class="bar">
+    <div class="who">
+      <strong id="whoName" dir="auto"></strong>
+      <span>رول نمبر <b id="whoRoll" class="en" dir="ltr"></b></span>
+    </div>
+    <div class="progress">
+      <span id="progressText"></span>
+      <progress id="progressBar" value="0" max="1" aria-labelledby="progressText"></progress>
+    </div>
+    <div class="total">کل نمبر <b id="totalMarks"></b></div>
+  </header>
+  <div class="desk">
+    <main class="takhti question" id="questionCard" tabindex="-1"></main>
+    <aside class="abacus" aria-label="سوالوں کی فہرست">
+      <button type="button" id="abacusToggle" class="btn plain" aria-expanded="false" aria-controls="abacusBody">سب سوال دیکھیں</button>
+      <div id="abacusBody">
+        <div id="rods"></div>
+        <button type="button" id="finishBtn" class="btn finish">امتحان جمع کروائیں</button>
+      </div>
+    </aside>
+    <nav class="steps" aria-label="سوال بدلیں">
+      <button type="button" id="prevBtn" class="btn plain">پچھلا سوال</button>
+      <button type="button" id="nextBtn" class="btn primary">اگلا سوال</button>
+    </nav>
+  </div>
+</div>
+
+<main id="result" class="screen register" hidden>
+  <div class="takhti">
+    <p class="school" data-school hidden></p>
+    <h1 tabindex="-1" id="resultTitle">امتحان مکمل ہوگیا!</h1>
+    <p class="sub"><span id="resName" dir="auto"></span>، رول نمبر <span id="resRoll" class="en" dir="ltr"></span></p>
+    <dl class="scores">
+      <div class="main"><dt>آپ کے حاصل کردہ نمبر:</dt><dd id="resObtained"></dd></div>
+      <div><dt>کل نمبر:</dt><dd id="resTotal"></dd></div>
+      <div><dt>فیصد:</dt><dd id="resPercent"></dd></div>
+      <div><dt>درست جواب:</dt><dd id="resCorrect"></dd></div>
+      <div><dt>غلط یا خالی جواب:</dt><dd id="resIncorrect"></dd></div>
+    </dl>
+    <p id="resPending" class="message info" hidden></p>
+    <p class="note">آپ کا پرچہ محفوظ ہو گیا ہے۔ شاباش!</p>
+    <button type="button" id="closeResult" class="btn plain">ٹھیک ہے</button>
+  </div>
+</main>
+
+<dialog id="confirmBox" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle">کیا آپ امتحان جمع کروانا چاہتے ہیں؟</h2>
+  <p id="confirmBlank"></p>
+  <p>جمع کروانے کے بعد آپ جواب نہیں بدل سکیں گے۔</p>
+  <label class="tick"><input type="checkbox" id="confirmTick"> میں نے اپنا پرچہ دیکھ لیا ہے</label>
+  <p id="submitMsg" class="message" role="alert" hidden></p>
+  <div class="row">
+    <button type="button" id="submitBtn" class="btn finish" disabled>جی ہاں، جمع کروائیں</button>
+    <button type="button" id="backBtn" class="btn plain">پرچے پر واپس جائیں</button>
+  </div>
+</dialog>
+
+<noscript>اِس امتحان کے لیے JavaScript ضروری ہے۔</noscript>
+<script src="config.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
