@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Teacher Dashboard: Grade 4 Tarbiyah Exam</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Andika:wght@400;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="latin">
+<main class="page">
+  <section id="login" class="login">
+    <h1>Teacher dashboard</h1>
+    <p>Grade 4 Tarbiyah exam</p>
+    <form id="loginForm">
+      <div class="field"><label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required></div>
+      <p id="loginMsg" class="message" role="alert" hidden></p>
+      <button class="btn primary" id="loginBtn">Log in</button>
+    </form>
+  </section>
+
+  <section id="dash" hidden>
+    <div class="top">
+      <div><p id="school" hidden></p><h1>Grade 4 Tarbiyah exam results</h1></div>
+      <button class="btn plain" id="logoutBtn">Log out</button>
+    </div>
+    <div class="stats">
+      <div><b id="sAttempted">0</b>Students attempted</div>
+      <div><b id="sSubmitted">0</b>Submitted</div>
+      <div><b id="sPending">0</b>Waiting for your marking</div>
+      <div><b id="sAverage">–</b>Average, fully marked papers</div>
+    </div>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search by name or roll number" aria-label="Search by name or roll number">
+      <button class="btn plain" id="refreshBtn">Refresh</button>
+      <button class="btn primary" id="csvBtn">Export CSV</button>
+    </div>
+    <p id="dashMsg" class="message" role="alert" hidden></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Roll</th><th>Name</th><th>Section</th><th class="num">Marks</th><th class="num">Percentage</th><th>Submitted</th><th>Status</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" class="empty" hidden></p>
+    </div>
+  </section>
+</main>
+
+<dialog id="paper" aria-labelledby="paperTitle">
+  <div class="top"><h2 id="paperTitle"></h2><button class="btn plain" id="closePaper">Close</button></div>
+  <p id="paperInfo"></p>
+  <div id="items"></div>
+  <div class="sticky">
+    <p id="paperMsg" class="message" role="alert" hidden></p>
+    <div class="row">
+      <button class="btn primary" id="saveMarks">Save marks</button>
+      <button class="btn plain" id="resetBtn">Allow a new attempt</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const TOKEN = 'tarbiyahExam4.teacher';
+  const MESSAGES = {
+    BAD_PASSWORD: 'That password is not correct.',
+    LOCKED: 'Too many wrong passwords. Wait 10 minutes and try again.',
+    NO_PASSWORD: 'No teacher password has been set yet. In the Google Sheet, open Tarbiyah Exam > 2. Set teacher password.',
+    NOT_CONFIGURED: 'The backend is not connected yet. Add your Apps Script address to config.js.',
+    NETWORK: 'Could not reach the server. Check the internet connection and try again.',
+    NOT_FOUND: 'This attempt is no longer in the sheet. Press Refresh.',
+    INVALID: 'Choose a mark for every short answer first.'
+  };
+  const textFor = code => MESSAGES[code] || 'Something went wrong. Please try again.';
+  let token = null, results = [], open = null, resetArmed = false;
+  try { token = sessionStorage.getItem(TOKEN); } catch (e) { /* storage off */ }
+
+  function el(tag, props, ...children) {
+    const n = Object.assign(document.createElement(tag), props || {});
+    n.append(...children); return n;
+  }
+  function message(id, text) { $(id).textContent = text || ''; $(id).hidden = !text; }
+  function setToken(value) {
+    token = value;
+    try { value ? sessionStorage.setItem(TOKEN, value) : sessionStorage.removeItem(TOKEN); } catch (e) { /* storage off */ }
+  }
+  function signedOut(text) {
+    setToken(null); results = [];
+    $('rows').replaceChildren(); $('items').replaceChildren();
+    if ($('paper').open) $('paper').close();
+    $('dash').hidden = true; $('login').hidden = false;
+    message('loginMsg', text); $('password').focus();
+  }
+  async function ask(action, data) {
+    const reply = await window.callServer(action, Object.assign({ token }, data));
+    if (reply.code === 'UNAUTHORISED') signedOut('Please log in again.');
+    return reply;
+  }
+
+  $('loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    message('loginMsg', '');
+    $('loginBtn').disabled = true;
+    const reply = await window.callServer('login', { password: $('password').value });
+    $('loginBtn').disabled = false;
+    if (!reply.ok) return message('loginMsg', textFor(reply.code));
+    $('password').value = '';
+    setToken(reply.token);
+    refresh();
+  });
+  $('logoutBtn').addEventListener('click', () => { window.callServer('logout', { token }, 1); signedOut(''); });
+
+  async function refresh() {
+    $('refreshBtn').disabled = true;
+    $('login').hidden = true; $('dash').hidden = false;
+    message('dashMsg', '');
+    const reply = await ask('list');
+    $('refreshBtn').disabled = false;
+    if (reply.ok) { results = reply.results; draw(); }
+    else if (reply.code !== 'UNAUTHORISED') message('dashMsg', textFor(reply.code));
+  }
+  $('refreshBtn').addEventListener('click', refresh);
+  $('search').addEventListener('input', draw);
+
+  const isDone = r => r['Examination Status'] === 'Completed';
+  const isStarted = r => r['Examination Status'] === 'In Progress';
+  const toDigits = s => s.replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x06F0);
+  function visible() {
+    const find = toDigits($('search').value.trim().toLowerCase());
+    return results.filter(r => !find || r['Student Name'].toLowerCase().includes(find) || r['Roll Number'].toLowerCase().includes(find))
+      .sort((a, b) => a['Roll Number'].localeCompare(b['Roll Number'], 'en', { numeric: true }));
+  }
+
+  function draw() {
+    const final = results.filter(isDone);
+    $('sAttempted').textContent = results.length;
+    $('sSubmitted').textContent = results.filter(r => !isStarted(r)).length;
+    $('sPending').textContent = results.filter(r => !isStarted(r) && !isDone(r)).length;
+    $('sAverage').textContent = final.length ? (final.reduce((t, r) => t + Number(r['Percentage']), 0) / final.length).toFixed(1) + '%' : '–';
+    const list = visible();
+    $('rows').replaceChildren(...list.map(r => {
+      const button = el('button', { className: 'btn plain', textContent: isStarted(r) ? 'Open' : isDone(r) ? 'View' : 'Mark' });
+      button.setAttribute('aria-label', button.textContent + ' paper of ' + r['Student Name']);
+      button.addEventListener('click', () => openPaper(r));
+      return el('tr', {},
+        el('td', { textContent: r['Roll Number'] }), el('td', { className: 'name', dir: 'auto', textContent: r['Student Name'] }),
+        el('td', { textContent: r['Section'] }),
+        el('td', { className: 'num', textContent: isStarted(r) ? '–' : r['Obtained Marks'] + ' / ' + r['Total Marks'] }),
+        el('td', { className: 'num', textContent: isStarted(r) ? '–' : r['Percentage'] + '%' }),
+        el('td', { textContent: isStarted(r) ? '–' : r['Examination Date'] + ' ' + r['Examination Time'].slice(0, 5) }),
+        el('td', {}, el('span', { className: 'pill ' + (isDone(r) ? 'done' : isStarted(r) ? 'prog' : ''), textContent: isDone(r) ? 'Completed' : isStarted(r) ? 'In progress' : 'Needs marking' })),
+        el('td', {}, button));
+    }));
+    $('empty').hidden = !!list.length;
+    $('empty').textContent = results.length ? 'No student matches this search.' : 'No student has started the exam yet.';
+    $('csvBtn').disabled = !list.length;
+  }
+
+  async function openPaper(r) {
+    message('dashMsg', '');
+    const reply = await ask('detail', { attemptId: r.attemptId });
+    if (!reply.ok) { if (reply.code !== 'UNAUTHORISED') message('dashMsg', textFor(reply.code)); return; }
+    open = reply; showPaper(); $('paper').showModal(); $('paper').scrollTop = 0;
+  }
+  function showPaper() {
+    const s = open.summary, started = isStarted(s);
+    $('paperTitle').textContent = s['Student Name'] + ', roll ' + s['Roll Number'];
+    $('paperInfo').textContent = started ? 'Started ' + s.startedAt + '. Not submitted yet.'
+      : s['Obtained Marks'] + ' / ' + s['Total Marks'] + ' (' + s['Percentage'] + '%). ' + (isDone(s) ? 'Fully marked.' : 'Short answers are not included until you mark them.');
+    message('paperMsg', '');
+    const shorts = open.items.filter(i => i.type === 'short'), auto = open.items.filter(i => i.type !== 'short');
+    $('items').replaceChildren(...(started ? [] : shorts.concat(auto)).map(i => {
+      const row = el('div', { className: 'item' + (i.type === 'short' ? '' : i.correct ? ' good' : ' bad') },
+        el('div', { className: 'ur', textContent: i.text }),
+        el('div', { className: 'ur' }, el('small', { textContent: 'Student’s answer: ' }), el('b', { textContent: i.answer || '(blank)' })));
+      if (i.type === 'short' || !i.correct) row.append(el('div', { className: 'ur' }, el('small', { textContent: i.type === 'short' ? 'Guide: ' : 'Correct answer: ' }), i.model));
+      if (i.type === 'short') {
+        const pick = el('select', { id: 'mark-' + i.id });
+        pick.append(el('option', { value: '', textContent: 'Choose' }));
+        for (let m = 0; m <= i.max; m += 0.5) pick.append(el('option', { value: m, textContent: m + ' / ' + i.max }));
+        pick.value = i.marks === null ? (i.answer ? '' : '0') : String(i.marks);
+        row.append(el('label', {}, 'Marks ', pick));
+      } else row.append(el('span', { className: 'mark', textContent: (i.correct ? '✓ ' : '✗ ') + i.marks + ' / ' + i.max }));
+      return row;
+    }));
+    $('saveMarks').hidden = started || !shorts.length;
+    resetArmed = false; $('resetBtn').textContent = 'Allow a new attempt';
+  }
+  $('closePaper').addEventListener('click', () => $('paper').close());
+
+  $('saveMarks').addEventListener('click', async () => {
+    const marks = {}; let missing = null;
+    open.items.filter(i => i.type === 'short').forEach(i => {
+      const pick = $('mark-' + i.id);
+      if (pick.value === '') missing = missing || pick; else marks[i.id] = Number(pick.value);
+    });
+    if (missing) { message('paperMsg', textFor('INVALID')); missing.focus(); return; }
+    $('saveMarks').disabled = true;
+    const reply = await ask('mark', { attemptId: open.summary.attemptId, marks });
+    $('saveMarks').disabled = false;
+    if (reply.ok) { $('paper').close(); refresh(); }
+    else if (reply.code !== 'UNAUTHORISED') message('paperMsg', textFor(reply.code));
+  });
+
+  $('resetBtn').addEventListener('click', async () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      $('resetBtn').textContent = 'Yes, allow a new attempt';
+      message('paperMsg', 'This student will be able to start again from the beginning. The current attempt moves to the Reset Log sheet. Press the button again to confirm.');
+      return;
+    }
+    $('resetBtn').disabled = true;
+    const reply = await ask('reset', { attemptId: open.summary.attemptId });
+    $('resetBtn').disabled = false;
+    if (reply.ok) { $('paper').close(); refresh(); }
+    else if (reply.code !== 'UNAUTHORISED') message('paperMsg', textFor(reply.code));
+  });
+
+  $('csvBtn').addEventListener('click', () => {
+    const list = visible(), columns = Object.keys(list[0]).filter(c => c !== 'attemptId' && c !== 'startedAt');
+    // Quote every cell, and stop Excel from running text as a formula.
+    const cell = v => '"' + String(v).replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""') + '"';
+    const csv = '\ufeff' + [columns].concat(list.map(r => columns.map(c => r[c]))).map(row => row.map(cell).join(',')).join('\r\n');
+    const link = el('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: 'grade4-tarbiyah-results.csv' });
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+
+  const school = (window.EXAM_CONFIG.schoolName || '').trim();
+  if (school) { $('school').textContent = school; $('school').hidden = false; }
+  if (!window.EXAM_CONFIG.apiUrl) message('loginMsg', MESSAGES.NOT_CONFIGURED);
+  if (token) refresh();
+})();
+</script>
+</body>
+</html>
